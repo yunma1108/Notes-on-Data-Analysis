@@ -1,0 +1,161 @@
+---
+title: "Why Z Scoring"
+output: html_document
+date: "2026-07-03"
+Author: Me and ChatGPT
+---
+
+```{r setup}
+library(ggplot2)
+library(dplyr)
+
+set.seed(2026)
+```
+
+# Simulate logCPM-like data
+
+```{r}
+n_house <- 70
+n_low   <- 30
+n_ct1   <- 20
+n_ct2   <- 20
+
+celltypes <- paste0("CT", 1:5)
+
+# High broadly expressed genes
+house <- t(sapply(1:n_house, function(i) {
+  base <- rnorm(1, mean = 8.0, sd = 0.6) # normal distribution is fine -- we logged expr and this is just conceptual
+  base + rnorm(5, mean = 0, sd = 0.25)
+}))
+
+# Low broadly expressed genes
+low <- t(sapply(1:n_low, function(i) {
+  base <- rnorm(1, mean = 2.0, sd = 0.4)
+  base + rnorm(5, mean = 0, sd = 0.25)
+}))
+
+# CT1 marker genes
+ct1_marker <- matrix(
+  rnorm(n_ct1 * 5, mean = 2.0, sd = 0.35),
+  nrow = n_ct1,
+  ncol = 5
+)
+ct1_marker[, 1] <- rnorm(n_ct1, mean = 7.2, sd = 0.5)
+
+# CT2 marker genes
+ct2_marker <- matrix(
+  rnorm(n_ct2 * 5, mean = 2.0, sd = 0.35),
+  nrow = n_ct2,
+  ncol = 5
+)
+ct2_marker[, 2] <- rnorm(n_ct2, mean = 7.2, sd = 0.5)
+
+expr <- rbind(
+  house,
+  low,
+  ct1_marker,
+  ct2_marker
+)
+
+colnames(expr) <- celltypes
+
+df <- as.data.frame(expr)
+
+df$gene <- c(
+  paste0("Housekeeping_", seq_len(n_house)),
+  paste0("Low_broad_", seq_len(n_low)),
+  paste0("CT1_marker_", seq_len(n_ct1)),
+  paste0("CT2_marker_", seq_len(n_ct2))
+)
+
+df$category <- c(
+  rep("High broad / housekeeping", n_house),
+  rep("Low broad", n_low),
+  rep("CT1 marker", n_ct1),
+  rep("CT2 marker", n_ct2)
+)
+```
+
+# Gene-wise z-score
+
+```{r}
+expr_mat <- as.matrix(df[, celltypes])
+
+z_mat <- t(scale(t(expr_mat)))
+
+colnames(z_mat) <- paste0(celltypes, "_z")
+
+df_z <- cbind(df, as.data.frame(z_mat))
+```
+
+# Plot before z-score
+
+```{r}
+r_raw <- cor(df_z$CT1, df_z$CT2)
+r2_raw <- r_raw^2
+fit_raw <- lm(CT2 ~ CT1, data = df_z)
+
+label_raw <- paste0(
+  "r = ", round(r_raw, 3),
+  "\nR² = ", round(r2_raw, 3),
+  "\ny = ", round(coef(fit_raw)[1], 2),
+  " + ", round(coef(fit_raw)[2], 2), "x"
+)
+
+p_raw <- ggplot(df_z, aes(x = CT1, y = CT2)) +
+  geom_point(aes(color = category), size = 2.5, alpha = 0.8) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 1) +
+  annotate(
+    "label",
+    x = min(df_z$CT1),
+    y = max(df_z$CT2),
+    label = label_raw,
+    hjust = 0,
+    vjust = 1
+  ) +
+  labs(
+    title = "Before gene-wise z-score: broad high genes sit in the upper-right",
+    x = "CT1 logCPM-like expression",
+    y = "CT2 logCPM-like expression",
+    color = NULL
+  ) +
+  theme_bw()
+
+p_raw
+```
+
+```{r}
+# Plot after gene-wise z-score
+
+r_z <- cor(df_z$CT1_z, df_z$CT2_z)
+r2_z <- r_z^2
+fit_z <- lm(CT2_z ~ CT1_z, data = df_z)
+
+label_z <- paste0(
+  "r = ", round(r_z, 3),
+  "\nR² = ", round(r2_z, 3),
+  "\ny = ", round(coef(fit_z)[1], 2),
+  " + ", round(coef(fit_z)[2], 2), "x"
+)
+
+p_z <- ggplot(df_z, aes(x = CT1_z, y = CT2_z)) +
+  geom_point(aes(color = category), size = 2.5, alpha = 0.8) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 1) +
+  annotate(
+    "label",
+    x = min(df_z$CT1_z),
+    y = max(df_z$CT2_z),
+    label = label_z,
+    hjust = 0,
+    vjust = 1
+  ) +
+  labs(
+    title = "After gene-wise z-score: absolute expression level is removed",
+    x = "CT1 gene-wise z-score",
+    y = "CT2 gene-wise z-score",
+    color = NULL
+  ) +
+  theme_bw()
+
+p_z
+```
